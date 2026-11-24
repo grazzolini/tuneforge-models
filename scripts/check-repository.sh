@@ -105,7 +105,7 @@ if git grep -nI -E '[[:blank:]]+$' -- .; then
   exit 1
 fi
 
-if git ls-files -z | grep -zE '\.(ckpt|h5|onnx|pkl|npz|pte)$' >/dev/null; then
+if git ls-files -z | grep -zE '\.(ckpt|h5|onnx|pkl|npz|pte|pt|sdict|bin)$' >/dev/null; then
   echo "Generated model, weight, pickle, or reference artifact is tracked." >&2
   exit 1
 fi

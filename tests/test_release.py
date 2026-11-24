@@ -9,7 +9,7 @@ import pytest
 from tuneforge_models.integrity import digest
 from tuneforge_models.music_core import notation_identity
 from tuneforge_models.release import assemble
-from tuneforge_models.spec import MODEL_FILENAME, STATE_FILENAME
+from tuneforge_models.spec import CREMA_MEMBERS, MODEL_FILENAME, STATE_FILENAME
 
 
 def test_release_contains_only_publishable_data(
@@ -50,6 +50,14 @@ def test_release_contains_only_publishable_data(
 
     assert manifest["conversion"]["notation_core"] == notation_identity()
     assert manifest["model"]["opset"] == 18
+    assert manifest["model"]["family"] == "crema"
+    assert manifest["model"]["variant"] == "chord"
+    assert manifest["model"]["origin"] == "upstream"
+    assert "training" not in manifest["model"]
+    assert manifest["artifacts"][MODEL_FILENAME]["conversion"] == "tf2onnx"
+    assert manifest["artifacts"][MODEL_FILENAME]["parent_sha256"] == (
+        CREMA_MEMBERS["crema/models/chord/model.h5"][1]
+    )
     assert manifest["source"]["wheel"]["size"] == 5_893_392
     assert manifest["source"]["members"]["crema/models/chord/model.h5"]["size"] == 6_441_860
     assert manifest["source"]["trained_by_tuneforge"] is False
