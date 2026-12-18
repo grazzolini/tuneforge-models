@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from urllib.parse import unquote
 
 import pytest
 
@@ -185,6 +186,94 @@ def test_recovery_reconstructs_original_immutable_overlay_without_upload(
     monkeypatch.setattr(publish, "verify", verify)
     assert publish.recover(PublicApi(), tmp_path, REPOSITORY, name, revision) == revision
     assert checked == [revision]
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "exact", "unchanged", "missing", "extra", "duplicate", "reordered",
+        "modified-prefix", "modified-rule", "sibling", "git-blob",
+    ],
+)
+def test_lv_chordia_recovery_requires_exact_lfs_rules_when_attributes_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    selection = "lv-chordia"
+    parent, revision = "a" * 40, "b" * 40
+    before = b"*.pt filter=lfs diff=lfs merge=lfs -text\n"
+    names = sorted(PACKS[selection].payloads)
+    rules = [f"{name} filter=lfs diff=lfs merge=lfs -text\n".encode() for name in names]
+    suffix = b"".join(rules)
+    after = {
+        "unchanged": before,
+        "missing": before + b"".join(rules[:-1]),
+        "extra": before + suffix + b"* -text\n",
+        "duplicate": before + suffix + rules[0],
+        "reordered": before + b"".join(reversed(rules)),
+        "modified-prefix": before.replace(b"pt", b"py") + suffix,
+        "modified-rule": before + suffix.replace(b"diff=lfs", b"diff=bad", 1),
+    }.get(case, before + suffix)
+
+    first = "beat-this-desktop-small0"
+    prior = {
+        path: {"size": 1, "lfs": None, "blob": "same"}
+        for path in TARGET_FILES | PACKS[first].paths
+    }
+    prior[".gitattributes"] = {"size": len(before), "lfs": None, "blob": "original"}
+    installed = publish.successor(set(prior), selection, PACKS)
+    files, weights = publish.planned_overlay(REPOSITORY, selection, PACKS, installed)
+    snapshot = dict(prior)
+    for path, data in files.items():
+        snapshot[path] = {"size": len(data), "lfs": None, "blob": "added"}
+    if case != "unchanged":
+        snapshot[".gitattributes"] = {"size": len(after), "lfs": None, "blob": "updated"}
+    if case == "sibling":
+        snapshot["beat-this/README.md"] = {"size": 1, "lfs": None, "blob": "different"}
+    for pack in installed:
+        for name, item in PACKS[pack].payloads.items():
+            digest = item.artifact.digest
+            lfs = None if case == "git-blob" and name == names[0] else digest.sha256
+            snapshot[name] = {"size": digest.size, "lfs": lfs, "blob": "weight"}
+            if pack == first:
+                prior[name] = snapshot[name]
+    for variant in PACKS[first].variants:
+        files.update(publish.variant_metadata(REPOSITORY, variant))
+
+    def read_parent(sha: str, path: str, size: int) -> bytes:
+        assert (sha, path, size) == (parent, ".gitattributes", len(before))
+        return before
+
+    def remote(url: str, _size: int) -> FileDigest:
+        path = unquote(url.removeprefix(publish.remote_url(revision, "")))
+        if path in weights:
+            return PACKS[selection].payloads[path].artifact.digest
+        data = after if path == ".gitattributes" else files[path]
+        return FileDigest(len(data), hashlib.sha256(data).hexdigest())
+
+    history = [
+        SimpleNamespace(commit_id=revision, title=f"Publish {selection} {'1' * 40} run 42/1"),
+        SimpleNamespace(commit_id=parent),
+    ]
+    api = SimpleNamespace(list_repo_commits=lambda *args, **kwargs: history)
+    monkeypatch.setattr(publish, "verified_parent", lambda *_args: prior)
+    monkeypatch.setattr(publish, "read_remote", lambda *_args: snapshot)
+    monkeypatch.setattr(publish, "read_small_remote", read_parent)
+    monkeypatch.setattr(publish, "remote_digest", remote)
+    checksums = tmp_path / "verified.sha256"
+    if case not in {"exact", "unchanged"}:
+        with pytest.raises(ValueError, match="published-"):
+            publish.recover(api, tmp_path, REPOSITORY, selection, revision)
+        assert not checksums.exists()
+        return
+
+    assert publish.recover(api, tmp_path, REPOSITORY, selection, revision) == revision
+    lines = checksums.read_text().splitlines()
+    subjects = {line.split("  ", 1)[1] for line in lines}
+    expected = PACKS[selection].paths | {"README.md"}
+    if case == "exact":
+        expected.add(".gitattributes")
+        assert f"{hashlib.sha256(after).hexdigest()}  .gitattributes" in lines
+    assert subjects == expected
 
 
 def test_whisper_turbo_card_manifest_and_checksum_use_one_variant() -> None:
