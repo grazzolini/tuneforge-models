@@ -352,6 +352,31 @@ def upload(hub: Any, api: Any, root: Path, repository: Path, selection: str) -> 
     return revision
 
 
+def _lv_chordia_attributes(
+    parent: str, original: dict[str, Any], snapshot: dict[str, dict[str, Any]], pack: Pack
+) -> dict[str, int | str]:
+    # The Hub appends one literal LFS rule per newly tracked .sdict in the upload commit.
+    current = snapshot[".gitattributes"]
+    paths = sorted(pack.payloads)
+    if (
+        REVISION.fullmatch(parent) is None
+        or original["lfs"] is not None
+        or current["lfs"] is not None
+        or any(snapshot[path]["lfs"] is None for path in paths)
+    ):
+        raise ValueError("published-unexpected-lfs-attributes")
+    before = read_small_remote(parent, ".gitattributes", original["size"])
+    rules = [f"{path} filter=lfs diff=lfs merge=lfs -text\n".encode() for path in paths]
+    expected = before + b"".join(rules)
+    if (
+        not before.endswith(b"\n")
+        or any(rule in before for rule in rules)
+        or current["size"] != len(expected)
+    ):
+        raise ValueError("published-unexpected-lfs-attributes")
+    return byte_digest(expected)
+
+
 def verify(api: Any, root: Path, repository: Path, selection: str, revision: str) -> None:
     preparation = json.loads((root / "publication.json").read_text())
     if preparation["selection"] != selection:
@@ -360,17 +385,24 @@ def verify(api: Any, root: Path, repository: Path, selection: str, revision: str
     packs = read_catalog(repository)
     installed = installed_packs(set(snapshot), packs)
     verify_pack_payloads(snapshot, installed, repository, packs, revision)
-    if set(snapshot) != set(preparation["siblings"]) | set(preparation["overlay"]):
+    siblings = preparation["siblings"]
+    overlay = preparation["overlay"]
+    if set(snapshot) != set(siblings) | set(overlay):
         raise ValueError("published-inventory-differs")
-    if any(snapshot[name] != item for name, item in preparation["siblings"].items()):
-        raise ValueError("published-sibling-bytes-changed")
-    for name, item in preparation["overlay"].items():
+    changed = {name for name, item in siblings.items() if snapshot[name] != item}
+    if changed:
+        if selection != "lv-chordia" or changed != {".gitattributes"}:
+            raise ValueError("published-sibling-bytes-changed")
+        overlay[".gitattributes"] = _lv_chordia_attributes(
+            preparation["parent"], siblings[".gitattributes"], snapshot, packs[selection]
+        )
+    for name, item in overlay.items():
         expected = FileDigest(**item)
         if remote_digest(remote_url(revision, name), expected.size) != expected:
             raise ValueError(f"published-file-differs:{name}")
     (root / "verified.sha256").write_text(
         "".join(
-            f"{item['sha256']}  {name}\n" for name, item in sorted(preparation["overlay"].items())
+            f"{item['sha256']}  {name}\n" for name, item in sorted(overlay.items())
         ),
         encoding="utf-8",
     )
