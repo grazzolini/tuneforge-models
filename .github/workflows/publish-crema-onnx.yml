@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: publish-crema-onnx
+  group: model-publication
   cancel-in-progress: false
 
 jobs:
@@ -75,73 +75,19 @@ jobs:
 
       - name: Prepare exact family overlay
         id: parent
-        run: |
-          HF_HUB_DISABLE_IMPLICIT_TOKEN=1 uv run --frozen --group publish python <<'PY'
-          import os
-          import re
-          from pathlib import Path
-
-          from huggingface_hub import HfApi, snapshot_download
-          from tuneforge_models.hub_layout import (
-              CREMA, publisher_overlay, read_tree, verify_target_inventory, write_tree,
-          )
-
-          root = Path(os.environ["RUNNER_TEMP"])
-          api = HfApi()
-          revision = api.repo_info(
-              "grazzolini/tuneforge-models", repo_type="model", revision="main", token=False
-          ).sha
-          if re.fullmatch(r"[0-9a-f]{40}", revision) is None:
-              raise ValueError("Hugging Face did not return an immutable parent revision")
-          verify_target_inventory(api.list_repo_files(
-              "grazzolini/tuneforge-models", repo_type="model", revision=revision, token=False,
-          ))
-          snapshot_download(
-              "grazzolini/tuneforge-models", repo_type="model", revision=revision,
-              local_dir=root / "parent", token=False,
-          )
-          release = read_tree(root / "release")
-          expected = publisher_overlay(
-              read_tree(root / "parent"), CREMA, release,
-              Path("models/HUB_README.md").read_bytes(),
-          )
-          write_tree(expected, root / "expected")
-          overlay = {"README.md": expected["README.md"]}
-          overlay.update({f"crema/{name}": data for name, data in release.items()})
-          write_tree(overlay, root / "overlay")
-          with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
-              output.write(f"revision={revision}\n")
-          PY
+        run: uv run --frozen --group dev --group publish python -m tuneforge_models.hub_publish prepare crema
 
       - name: Publish with short-lived OIDC credentials
         id: upload
         env:
           PARENT_REVISION: ${{ steps.parent.outputs.revision }}
-        run: |
-          title="Publish Crema ONNX ${GITHUB_SHA} run ${GITHUB_RUN_ID}/${GITHUB_RUN_ATTEMPT}"
-          COMMIT_TITLE="$title" uv run --frozen --group publish python <<'PY'
-          import os
-          import re
-          from pathlib import Path
-
-          from huggingface_hub import HfApi
-
-          info = HfApi().upload_folder(
-              repo_id="grazzolini/tuneforge-models", repo_type="model",
-              folder_path=Path(os.environ["RUNNER_TEMP"]) / "overlay", path_in_repo=".",
-              commit_message=os.environ["COMMIT_TITLE"],
-              parent_commit=os.environ["PARENT_REVISION"],
-          )
-          if re.fullmatch(r"[0-9a-f]{40}", info.oid) is None:
-              raise ValueError("Hugging Face did not return an immutable revision")
-          with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
-              output.write(f"revision={info.oid}\n")
-          PY
+        run: uv run --frozen --group dev --group publish python -m tuneforge_models.hub_publish upload crema
 
       - name: Download and verify published bytes anonymously
         env:
           REVISION: ${{ steps.upload.outputs.revision }}
         run: |
+          uv run --frozen --group dev --group publish python -m tuneforge_models.hub_publish verify crema
           HF_HOME="$RUNNER_TEMP/anonymous-hf-home" HF_HUB_DISABLE_IMPLICIT_TOKEN=1 \
             uv run --frozen --group dev --group publish python <<'PY'
           import os
@@ -149,28 +95,12 @@ jobs:
 
           import onnx
           import onnxruntime as ort
-          from huggingface_hub import HfApi, snapshot_download
-          from tuneforge_models.hub_layout import (
-              read_tree, verify_target, verify_target_inventory,
-          )
           from tuneforge_models.runtime_state import load_runtime_state
           from tuneforge_models.spec import MODEL_FILENAME, STATE_FILENAME
 
           root = Path(os.environ["RUNNER_TEMP"])
-          verify_target_inventory(HfApi().list_repo_files(
-              "grazzolini/tuneforge-models", repo_type="model",
-              revision=os.environ["REVISION"], token=False,
-          ))
-          snapshot_download(
-              "grazzolini/tuneforge-models", repo_type="model",
-              revision=os.environ["REVISION"], local_dir=root / "download", token=False,
-          )
-          published = read_tree(root / "download")
-          verify_target(published)
-          if published != read_tree(root / "expected"):
-              raise ValueError("published repository differs from the exact expected overlay")
           os.environ["HF_HUB_OFFLINE"] = "1"
-          family = root / "download/crema"
+          family = root / "release"
           model_path = family / MODEL_FILENAME
           onnx.checker.check_model(onnx.load(model_path), full_check=True)
           session = ort.InferenceSession(model_path.as_posix(), providers=["CPUExecutionProvider"])
@@ -178,7 +108,7 @@ jobs:
               raise ValueError("unexpected ONNX Runtime provider")
           load_runtime_state(family / STATE_FILENAME)
           PY
-          (cd "$RUNNER_TEMP/download/crema" && sha256sum -c SHA256SUMS)
+          (cd "$RUNNER_TEMP/release" && sha256sum -c SHA256SUMS)
 
       - name: Attest verified public artifacts
         id: provenance

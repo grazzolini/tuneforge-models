@@ -41,6 +41,7 @@ from .beat_this_spec import (
     VALIDATION_FRAMES,
 )
 from .integrity import digest, verify_file
+from .provenance import Artifact, ModelIdentity, Origin, Source
 from .spec import FileDigest
 
 
@@ -218,9 +219,22 @@ def release(
         for path in sorted(output.rglob("*"))
         if path.is_file()
     }
+    model = ModelIdentity("beat-this", "small0", Origin.UPSTREAM)
+    source = Source(
+        "CPJKU Beat This (Francesco Foscarin, Jan Schlüter, and Gerhard Widmer)",
+        UPSTREAM_TAG_COMMIT,
+        f"{UPSTREAM_REPOSITORY}/tree/{UPSTREAM_TAG_COMMIT}",
+    )
     manifest = {
         "schema_version": 1,
-        "model": {"name": "beat-this", "variant": "small0", "format": "pte"},
+        "model": {**model.record(), "name": "beat-this", "format": "pte"},
+        "artifacts": {
+            MODEL_FILENAME: Artifact(
+                "ExecuTorch PTE", FileDigest(**files[MODEL_FILENAME]), source,
+                f"LICENSES/{BEAT_THIS_LICENSE_FILENAME}", CHECKPOINT_URL,
+                conversion="executorch", parent_sha256=CHECKPOINT_SHA256,
+            ).record(),
+        },
         "source": {
             "version": BEAT_THIS_VERSION,
             "repository": UPSTREAM_REPOSITORY,

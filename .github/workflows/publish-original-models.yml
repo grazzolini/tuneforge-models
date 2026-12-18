@@ -1,0 +1,104 @@
+name: Publish original model pack
+
+on:
+  workflow_dispatch:
+    inputs:
+      verify_existing_revision:
+        description: Recover verification and attestation of an already published immutable revision
+        required: false
+        type: string
+      pack:
+        description: Approved original-weight pack
+        required: true
+        type: choice
+        options:
+          - beat-this-desktop-small0
+          - beat-this-desktop-final0
+          - whisper-priority
+          - whisper-additional
+          - lv-chordia
+      confirm_publication:
+        description: Publish this exact pack to the public TuneForge model catalog
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: model-publication
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: inputs.confirm_publication && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment: model-publication
+    permissions:
+      attestations: write
+      contents: read
+      id-token: write
+    env:
+      HF_OIDC_RESOURCE: grazzolini/tuneforge-models
+      PACK: ${{ inputs.pack }}
+    steps:
+      - name: Check out approved source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.12.5"
+          enable-cache: false
+
+      - name: Install locked publisher dependencies
+        run: uv sync --frozen --only-group publish
+
+      - name: Verify predecessor and stage original bytes
+        id: parent
+        if: inputs.verify_existing_revision == ''
+        run: PYTHONPATH=src uv run --no-sync python -m tuneforge_models.hub_publish prepare "$PACK"
+
+      - name: Publish with short-lived OIDC credentials
+        id: upload
+        if: inputs.verify_existing_revision == ''
+        env:
+          PARENT_REVISION: ${{ steps.parent.outputs.revision }}
+        run: PYTHONPATH=src uv run --no-sync python -m tuneforge_models.hub_publish upload "$PACK"
+
+      - name: Verify immutable public bytes anonymously
+        if: inputs.verify_existing_revision == ''
+        env:
+          REVISION: ${{ steps.upload.outputs.revision }}
+        run: PYTHONPATH=src uv run --no-sync python -m tuneforge_models.hub_publish verify "$PACK"
+
+      - name: Recover verification without republishing
+        if: inputs.verify_existing_revision != ''
+        id: recover
+        env:
+          RECOVERY_REVISION: ${{ inputs.verify_existing_revision }}
+        run: PYTHONPATH=src uv run --no-sync python -m tuneforge_models.hub_publish recover "$PACK"
+
+      - name: Attest verified public artifacts
+        id: provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: ${{ runner.temp }}/verified.sha256
+
+      - name: Record immutable handoff
+        env:
+          ATTESTATION_URL: ${{ steps.provenance.outputs.attestation-url }}
+          REVISION: ${{ steps.upload.outputs.revision || steps.recover.outputs.revision }}
+        run: |
+          echo "Published immutable revision: $REVISION" >> "$GITHUB_STEP_SUMMARY"
+          echo "Pack: $PACK" >> "$GITHUB_STEP_SUMMARY"
+          echo "Provenance attestation: $ATTESTATION_URL" >> "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/verified.sha256" >> "$GITHUB_STEP_SUMMARY"

@@ -11,6 +11,7 @@ from typing import Any
 from .build import copy_release_inputs
 from .integrity import digest
 from .music_core import notation_identity
+from .provenance import Artifact, ModelIdentity, Origin, Source
 from .spec import (
     CREMA_MEMBERS,
     CREMA_TAG_COMMIT,
@@ -20,6 +21,7 @@ from .spec import (
     OPSET,
     OUTPUTS,
     STATE_FILENAME,
+    FileDigest,
 )
 
 
@@ -64,9 +66,31 @@ def assemble(
     for path in sorted(release_directory.rglob("*")):
         if path.is_file():
             files[path.relative_to(release_directory).as_posix()] = digest(path).__dict__
+    source = Source(
+        "Brian McFee", CREMA_TAG_COMMIT,
+        f"https://github.com/bmcfee/crema/tree/{CREMA_TAG_COMMIT}",
+    )
+    representations = {
+        MODEL_FILENAME: (f"ONNX opset {OPSET}", "tf2onnx", "crema/models/chord/model.h5"),
+        STATE_FILENAME: (
+            "JSON runtime state", "tuneforge-runtime-state", "crema/models/chord/pump.pkl",
+        ),
+    }
+    model = ModelIdentity("crema", "chord", Origin.UPSTREAM)
     manifest: dict[str, Any] = {
         "schema_version": 1,
-        "model": {"name": "crema", "version": "0.2.0", "format": "onnx", "opset": OPSET},
+        "model": {
+            **model.record(), "name": "crema", "version": "0.2.0", "format": "onnx", "opset": OPSET,
+        },
+        "artifacts": {
+            name: Artifact(
+                format, FileDigest(**files[name]), source,
+                "LICENSES/crema-0.2.0-BSD-2-Clause.txt",
+                "https://pypi.org/project/crema/0.2.0/#files",
+                conversion=conversion, parent_sha256=CREMA_MEMBERS[parent][1],
+            ).record()
+            for name, (format, conversion, parent) in representations.items()
+        },
         "source": {
             "wheel": {"size": CREMA_WHEEL_SIZE, "sha256": CREMA_WHEEL_SHA256},
             "members": {

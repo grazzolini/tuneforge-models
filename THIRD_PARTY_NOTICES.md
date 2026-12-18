@@ -81,6 +81,27 @@ machine-readable per-track training manifest with `small0`. Some training audio
 has separate copyright or Creative Commons restrictions. TuneForge does not claim
 ownership of training material or broader rights to those datasets.
 
+## Original weight packs
+
+The [exact mirror inventory](models/mirrors.json) records publishers, URLs, byte
+counts, checksums, runtime requirements, and planned use. The original pack
+workflow does not deserialize these files or ship inference software. It
+preserves the original weights and their accompanying notices.
+
+- Desktop Beat This `small0` and benchmark-only `final0` use the
+  [Beat This MIT notice](LICENSES/beat-this-1.1.0-MIT.txt). The Android PTE remains
+  a separate conversion release.
+- OpenAI publishes the Whisper code and weights under MIT. The
+  [original Whisper MIT notice](LICENSES/openai-whisper-v20250625-MIT.txt)
+  accompanies all 12 distinct Desktop checkpoints and the unchanged Android
+  GGML derivative. The Android publisher's immutable model card declares MIT.
+  The Android artifact uses whisper.cpp (MIT), packaged separately by TuneForge.
+  The OpenAI model card describes aggregate weakly supervised web-audio training.
+- Music X Lab supplied the original five LV Chordia checkpoints under the
+  [original LV Chordia MIT notice](LICENSES/lv-chordia-MIT.txt). Their Git blob
+  identities and notice are identical in the original ISMIR 2019 repository and
+  the repackaged Open MIR Lab source. The app continues to use its bundled copy.
+
 ## ExecuTorch 1.4.0
 
 - Project: `ExecuTorch`

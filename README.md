@@ -41,13 +41,35 @@ See [local validation](CONTRIBUTING.md#local-validation) for checks and conversi
 
 ## Publication
 
-Maintainers publish each family from `main` by manually dispatching its workflow.
-Both workflows require the protected `model-publication` environment, rebuild and
-validate two candidates, authenticate to Hugging Face with a short-lived OIDC
-credential, overlay only their family plus the shared Hub catalog, preserve the sibling family's
-exact bytes, verify the immutable revision through an anonymous download, and attest the verified
-files. The model Hub exposes the shared catalog at its root and keeps each maintained release in
-the versionless `crema/` and `beat-this/` family directories.
+Maintainers publish from `main` by manually dispatching a workflow through the
+protected `model-publication` environment. The Crema and Android Beat This
+workflows rebuild and validate two candidates before updating their converted releases.
+The original-weight workflow stages the exact bytes listed in
+[the mirror inventory](models/mirrors.json) in `<family>/<filename>`. Each
+variant has a card, manifest, upstream license notice, and `SHA256SUMS` under
+`<family>/metadata/<variant>/`. Check an installed variant by running
+`sha256sum -c metadata/<variant>/SHA256SUMS` from the family directory.
+A workflow pack selects variants for approval. Whisper's PyTorch and GGML
+`large-v3-turbo` artifacts share one variant and manifest.
+
+Dispatch desktop Beat This `small0` first and the priority Whisper pack before
+additional Whisper weights. Other packs can follow `small0` independently as each
+receives approval. The publisher requires exact inventories and checks the current
+revision before committing. Each workflow uses
+short-lived OIDC credentials, commits conditionally against the verified parent,
+checks sibling identities at the returned immutable revision, downloads the
+changed files anonymously for byte verification, and attests those files.
+The Hub Trusted Publisher configuration must authorize the new workflow and
+protected environment before dispatch. Record the verified commit and provenance
+attestation before promoting an application source. If verification or attestation
+is interrupted after upload, re-dispatch the same pack with its immutable revision
+in `verify_existing_revision` to verify and attest without publishing again.
+
+The current release baseline is the public Hub commit
+[`895b249c4ccabaedc0770b12935c2b7b2f60e145`](https://huggingface.co/grazzolini/tuneforge-models/tree/895b249c4ccabaedc0770b12935c2b7b2f60e145).
+It contains the Crema ONNX pair and the Android Beat This PTE. Those releases
+keep their own cards, manifests, checksums, and license notices directly under
+`crema/` and `beat-this/`.
 
 ## License
 

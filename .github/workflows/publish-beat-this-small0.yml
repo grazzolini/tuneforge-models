@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: publish-beat-this-small0
+  group: model-publication
   cancel-in-progress: false
 
 jobs:
@@ -71,75 +71,19 @@ jobs:
 
       - name: Prepare exact family overlay
         id: parent
-        run: |
-          HF_HUB_DISABLE_IMPLICIT_TOKEN=1 uv run --frozen --no-group dev \
-            --group beat-this --group publish python <<'PY'
-          import os
-          import re
-          from pathlib import Path
-
-          from huggingface_hub import HfApi, snapshot_download
-          from tuneforge_models.hub_layout import (
-              BEAT_THIS, publisher_overlay, read_tree, verify_target_inventory, write_tree,
-          )
-
-          root = Path(os.environ["RUNNER_TEMP"])
-          api = HfApi()
-          revision = api.repo_info(
-              "grazzolini/tuneforge-models", repo_type="model", revision="main", token=False
-          ).sha
-          if re.fullmatch(r"[0-9a-f]{40}", revision) is None:
-              raise ValueError("Hugging Face did not return an immutable parent revision")
-          verify_target_inventory(api.list_repo_files(
-              "grazzolini/tuneforge-models", repo_type="model", revision=revision, token=False,
-          ))
-          snapshot_download(
-              "grazzolini/tuneforge-models", repo_type="model", revision=revision,
-              local_dir=root / "parent", token=False,
-          )
-          release = read_tree(root / "release")
-          expected = publisher_overlay(
-              read_tree(root / "parent"), BEAT_THIS, release,
-              Path("models/HUB_README.md").read_bytes(),
-          )
-          write_tree(expected, root / "expected")
-          overlay = {"README.md": expected["README.md"]}
-          overlay.update({f"beat-this/{name}": data for name, data in release.items()})
-          write_tree(overlay, root / "overlay")
-          with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
-              output.write(f"revision={revision}\n")
-          PY
+        run: uv run --frozen --no-group dev --group beat-this --group publish python -m tuneforge_models.hub_publish prepare beat-this
 
       - name: Publish with short-lived OIDC credentials
         id: upload
         env:
           PARENT_REVISION: ${{ steps.parent.outputs.revision }}
-        run: |
-          title="Publish Beat This small0 ${GITHUB_SHA} run ${GITHUB_RUN_ID}/${GITHUB_RUN_ATTEMPT}"
-          COMMIT_TITLE="$title" uv run --frozen --no-group dev \
-            --group beat-this --group publish python <<'PY'
-          import os
-          import re
-          from pathlib import Path
-
-          from huggingface_hub import HfApi
-
-          info = HfApi().upload_folder(
-              repo_id="grazzolini/tuneforge-models", repo_type="model",
-              folder_path=Path(os.environ["RUNNER_TEMP"]) / "overlay", path_in_repo=".",
-              commit_message=os.environ["COMMIT_TITLE"],
-              parent_commit=os.environ["PARENT_REVISION"],
-          )
-          if re.fullmatch(r"[0-9a-f]{40}", info.oid) is None:
-              raise ValueError("Hugging Face did not return an immutable revision")
-          with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
-              output.write(f"revision={info.oid}\n")
-          PY
+        run: uv run --frozen --no-group dev --group beat-this --group publish python -m tuneforge_models.hub_publish upload beat-this
 
       - name: Verify immutable public bytes anonymously
         env:
           REVISION: ${{ steps.upload.outputs.revision }}
         run: |
+          uv run --frozen --no-group dev --group beat-this --group publish python -m tuneforge_models.hub_publish verify beat-this
           HF_HOME="$RUNNER_TEMP/anonymous-hf-home" HF_HUB_DISABLE_IMPLICIT_TOKEN=1 \
             uv run --frozen --no-group dev --group beat-this --group publish python <<'PY'
           import os
@@ -147,26 +91,9 @@ jobs:
 
           import torch
           from executorch.runtime import Runtime
-          from huggingface_hub import HfApi, snapshot_download
-          from tuneforge_models.hub_layout import (
-              read_tree, verify_target, verify_target_inventory,
-          )
-
           root = Path(os.environ["RUNNER_TEMP"])
-          verify_target_inventory(HfApi().list_repo_files(
-              "grazzolini/tuneforge-models", repo_type="model",
-              revision=os.environ["REVISION"], token=False,
-          ))
-          snapshot_download(
-              "grazzolini/tuneforge-models", repo_type="model",
-              revision=os.environ["REVISION"], local_dir=root / "download", token=False,
-          )
-          published = read_tree(root / "download")
-          verify_target(published)
-          if published != read_tree(root / "expected"):
-              raise ValueError("published repository differs from the exact expected overlay")
           os.environ["HF_HUB_OFFLINE"] = "1"
-          family = root / "download/beat-this"
+          family = root / "release"
           program = Runtime.get().load_program((family / "beat-this-small0.pte").read_bytes())
           method = program.load_method("forward")
           if method is None:
@@ -176,7 +103,7 @@ jobs:
               if len(outputs) != 2 or any(tuple(value.shape) != (1, frames) for value in outputs):
                   raise ValueError("published artifact contract mismatch")
           PY
-          (cd "$RUNNER_TEMP/download/beat-this" && sha256sum -c SHA256SUMS)
+          (cd "$RUNNER_TEMP/release" && sha256sum -c SHA256SUMS)
 
       - name: Attest verified public artifacts
         id: provenance

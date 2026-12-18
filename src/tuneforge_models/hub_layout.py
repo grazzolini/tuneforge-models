@@ -1,4 +1,4 @@
-"""Validate the two-family Hugging Face repository layout."""
+"""Validate the pinned converted-release inventories on the model Hub."""
 
 from __future__ import annotations
 
@@ -33,18 +33,17 @@ BEAT_THIS_FILES = frozenset(
     }
 )
 FAMILY_FILES = {CREMA: CREMA_FILES, BEAT_THIS: BEAT_THIS_FILES}
-TARGET_PREFIXES = {CREMA: "crema/", BEAT_THIS: "beat-this/"}
-TARGET_FILES = frozenset(
-    {
-        ".gitattributes",
-        "README.md",
-        *(
-            prefix + name
-            for family, prefix in TARGET_PREFIXES.items()
-            for name in FAMILY_FILES[family]
-        ),
-    }
-)
+
+
+def converted_paths(family: str) -> set[str]:
+    """Return the paths owned by a converted release and its metadata."""
+    return {f"{family}/{name}" for name in FAMILY_FILES[family]}
+
+
+TARGET_FILES = frozenset({
+    ".gitattributes", "README.md",
+    *(path for family in FAMILY_FILES for path in converted_paths(family)),
+})
 
 
 def read_tree(root: Path) -> dict[str, bytes]:
@@ -72,7 +71,7 @@ def write_tree(files: Mapping[str, bytes], root: Path) -> None:
 
 
 def verify_target_inventory(names: Iterable[str]) -> None:
-    """Reject any remote path outside the exact versionless layout."""
+    """Reject any remote path outside the exact converted-release baseline."""
     if set(names) != TARGET_FILES:
         raise ValueError("target-remote-inventory-mismatch")
 
@@ -82,7 +81,7 @@ def _digest(data: bytes) -> str:
 
 
 def _family(tree: Mapping[str, bytes], family: str) -> dict[str, bytes]:
-    prefix = TARGET_PREFIXES[family]
+    prefix = f"{family}/"
     return {
         name.removeprefix(prefix): data for name, data in tree.items() if name.startswith(prefix)
     }
@@ -123,7 +122,7 @@ def verify_family(files: Mapping[str, bytes], family: str) -> None:
 
 
 def verify_target(tree: Mapping[str, bytes]) -> None:
-    """Require the exact shared-card plus two-family target layout."""
+    """Require the exact shared-card plus converted-release baseline."""
     if set(tree) != TARGET_FILES:
         raise ValueError("target-layout-file-set-mismatch")
     for family in FAMILY_FILES:
@@ -138,7 +137,7 @@ def publisher_overlay(
     verify_family(release, family)
     updated = dict(current)
     updated["README.md"] = hub_card
-    prefix = TARGET_PREFIXES[family]
+    prefix = f"{family}/"
     for name, data in release.items():
         updated[prefix + name] = data
     verify_target(updated)
